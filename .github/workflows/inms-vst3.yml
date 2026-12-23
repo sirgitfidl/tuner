@@ -1,0 +1,52 @@
+name: I Need My Space VST3
+on:
+  push:
+    branches: [inms-vst3-build]
+    paths: ['INMS/**', '.github/workflows/inms-vst3.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            target: Windows-x64
+          - os: macos-15
+            target: macOS-Universal
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: cmake -S INMS -B out -G "Visual Studio 17 2022" -A x64
+      - name: Configure Mac
+        if: runner.os == 'macOS'
+        run: cmake -S INMS -B out -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - run: cmake --build out --config Release --parallel 3
+      - run: ctest --test-dir out -C Release --output-on-failure
+      - name: Check Windows bundle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = "out/NeedSpace_artefacts/Release/VST3"
+          if (!(Test-Path "$root/I Need My Space.vst3/Contents/x86_64-win/I Need My Space.vst3")) { throw "Missing VST3 module" }
+          Compress-Archive -Path "$root/I Need My Space.vst3" -DestinationPath INMS-Windows-x64.zip
+      - name: Check and ad-hoc sign universal Mac bundle
+        if: runner.os == 'macOS'
+        run: |
+          path="out/NeedSpace_artefacts/Release/VST3/I Need My Space.vst3"
+          lipo "$path/Contents/MacOS/I Need My Space" -verify_arch arm64 x86_64
+          codesign --force --sign - "$path"
+          codesign --verify --strict "$path"
+          ditto -c -k --keepParent "$path" INMS-macOS-Universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: INMS-${{ matrix.target }}
+          path: INMS-*.zip
+          if-no-files-found: error
